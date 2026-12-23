@@ -86,4 +86,6 @@ The flow rests between frames so SOLIDWORKS can draw, and nearly stops when SOLI
 
 If something goes wrong, details are in `%LOCALAPPDATA%\FlowPane\log.txt`.
 
-`lib` holds Microsoft's WebView2 files under their own licence (`lib/LICENSE.txt`).
+## Licence
+
+MIT, see `LICENSE`. The exception is `lib`, which holds Microsoft's WebView2 files under their own licence (`lib/LICENSE.txt`).
