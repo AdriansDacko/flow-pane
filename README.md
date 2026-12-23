@@ -20,6 +20,7 @@ Teammates without SOLIDWORKS can open `web/index.html` in Edge or Chrome and dro
 
 - **Air toward** (Setup): the direction the air travels. For a car that points to -X, choose +X.
 - **Up**: Auto reads it from the view when you open the model. Change it if the car lies on its side.
+- **Surfaces** count too. An open surface body is a thin wall with air on both sides, and a closed one is solid. Hide construction surfaces you don't want in the air, then press Reload.
 - **Moving road**: turn it on for the whole car, with the wheels at the lowest point.
 
 ## What it shows
@@ -79,7 +80,7 @@ It covers air or water flowing past a shape. It does not do flow through pipes, 
 - `web/fields.js`, `web/scene.js`, `web/plots.js`, `web/app.js`: quantities and colours, drawing, charts, and the pane itself.
 - `addin/FlowPane.cs`: reads the triangles SOLIDWORKS already has and hosts the page. It never edits or saves your model, and nothing is sent over the internet.
 
-Tests: `node test/voxel.test.js` and `node test/normals.test.js` check the cells and wall angles. `python test/phys.py` runs a sphere and a cube through the GPU solver, and `test/stability.py` checks that no wave grows by itself in open air.
+Tests: `node test/voxel.test.js`, `node test/sheets.test.js` and `node test/normals.test.js` check the cells, surface bodies and wall angles. `python test/phys.py` runs a sphere and a cube through the GPU solver, and `test/stability.py` checks that no wave grows by itself in open air.
 
 The flow rests between frames so SOLIDWORKS can draw, and nearly stops when SOLIDWORKS is busy ("Giving way to SOLIDWORKS"). If your PC still feels slow, press Pause or use fewer cells.
 

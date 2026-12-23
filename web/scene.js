@@ -66,7 +66,8 @@ fn ribbon(a:vec3f, b:vec3f, w:f32, k:u32) -> vec4f {
 const SIDE = array<f32, 6>(-1.0, -1.0, 1.0, -1.0, 1.0, 1.0);
 const END = array<u32, 6>(0u, 1u, 1u, 0u, 1u, 0u);
 fn thread(p:vec3f) -> vec3f { let id = i32(V.flag.w); return paint(id, scalar(id, p)); }
-fn skin(id:i32, p:vec3f, n:vec3f) -> vec3f { return paint(id, scalar(id, p + n * select(2.0, 0.9, id == 4))); } // pressure is carried into the wall, the rest is read just outside it
+// Pressure is carried into the wall, the rest is read just outside it. A thin surface holds the mix of both its sides, so there everything is read outside.
+fn skin(id:i32, p:vec3f, n:vec3f, thin:bool) -> vec3f { return paint(id, scalar(id, p + n * select(2.0, 0.9, id == 4 && !thin))); }
 fn tube(c:vec3f, side:f32) -> vec3f { return c * mix(1.0, select(0.75, 0.30, V.look.z > 0.5), side * side); } // darker edges, so pale lines still show on a light background
 @vertex fn lineV(@builtin(vertex_index) v:u32, @builtin(instance_index) n:u32) -> Ribbon {
   let line = n / ${PTS - 1}u; let s = n % ${PTS - 1}u; let i = line * ${PTS}u + s;
@@ -99,13 +100,14 @@ fn brushed(p:vec3f, n:vec3f) -> f32 { // noise smeared along the air that touche
 @fragment fn bodyF(i:Skin) -> @location(0) vec4f {
   let e = facing(i.p); let own = normalize(i.n); var n = own; if (dot(n, e) < 0.0) { n = -n; }
   var base = vec3f(0.70, 0.73, 0.76); let id = i32(V.look.x);
-  if (id >= 0) { base = skin(id, i.p, own); }
-  if (V.look.y > 0.5) { base *= mix(0.42, 1.12, brushed(i.p, own)); }
+  let thin = length(i.n) > 1.5; let out = select(own, n, thin); // a surface body has air on both sides: read the side in view
+  if (id >= 0) { base = skin(id, i.p, out, thin); }
+  if (V.look.y > 0.5) { base *= mix(0.42, 1.12, brushed(i.p, out)); }
   return vec4f(base * light(n, e) + 0.10 * pow(max(dot(n, e), 0.0), 24.0), 1.0);
 }
 @fragment fn ghostF(i:Skin) -> @location(0) vec4f {
   let e = facing(i.p); let k = 1.0 - abs(dot(normalize(i.n), e)); let id = i32(V.look.x); var base = mix(vec3f(0.78, 0.82, 0.86), vec3f(0.18, 0.22, 0.26), V.look.z);
-  if (id >= 0) { base = skin(id, i.p, normalize(i.n)); } return vec4f(base, 0.07 + 0.5 * k * k);
+  let own = normalize(i.n); let thin = length(i.n) > 1.5; if (id >= 0) { base = skin(id, i.p, select(own, own * sign(dot(own, e)), thin), thin); } return vec4f(base, 0.07 + 0.5 * k * k);
 }
 struct Flat { @builtin(position) pos:vec4f, @location(0) p:vec3f };
 const Q = array<vec2f, 6>(vec2f(0,0), vec2f(1,0), vec2f(1,1), vec2f(0,0), vec2f(1,1), vec2f(0,1));

@@ -38,9 +38,9 @@
       const e = dev.createCommandEncoder(); sim.updateField(e); swirl(e, false); dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); dirty = true; readout(); } };
 
   // ---------- parts ----------
-  function parseMesh(buf) { // sent by the add-in: 'FLW1', triangle count, has-normals flag, positions (m), normals
-    const h = new Uint32Array(buf, 0, 3); if (h[0] !== 0x31574c46) throw new Error('That is not a part file this pane can read.');
-    const n = h[1] * 9; return { pos: new Float32Array(buf, 12, n), nrm: h[2] ? new Float32Array(buf, 12 + n * 4, n) : null };
+  function parseMesh(buf) { // sent by the add-in: 'FLW2', triangle count, how many of them (the last ones) are surfaces without thickness, positions (m), normals
+    const h = new Uint32Array(buf, 0, 3); if (h[0] !== 0x32574c46) throw new Error('That is not a part file this pane can read.');
+    const n = h[1] * 9; return { pos: new Float32Array(buf, 12, n), nrm: new Float32Array(buf, 12 + n * 4, n), sheets: h[2] };
   }
   function parseSTL(buf) { // millimetres, as SOLIDWORKS exports by default
     const dv = new DataView(buf), n = buf.byteLength > 84 ? dv.getUint32(80, true) : 0; let pos;
@@ -87,7 +87,8 @@
     if (!(Math.max(...ext) > 0)) throw new Error('This part has no size yet.');
     const [L, W, H] = ext.map(v => Math.max(v, 1e-3 * Math.max(...ext))), D = Math.max(Math.sqrt(W * H), 0.5 * Math.max(W, H), 0.12 * L), q = +S.room;
     const front = (0.3 * L + 0.6 * D) * q, back = (0.5 * L + 1.5 * D) * q;
-    geo = { pos, nrm: map(mesh.nrm || flatNormals(mesh.pos)), c, L, W, H, D: Math.sqrt(W * H), R, axis: [cy, sy, 0], box: [L + front + back, W + 3.5 * D * q, H + (S.road ? 1.75 : 3.5) * D * q], front, dir: f, up };
+    const nrm = map(mesh.nrm || flatNormals(mesh.pos)); for (let i = nrm.length - 9 * (mesh.sheets || 0); i < nrm.length; i++) nrm[i] *= 2; // length 2 marks a surface: its colours are read on the side you look at
+    geo = { pos, nrm, c, L, W, H, D: Math.sqrt(W * H), R, axis: [cy, sy, 0], box: [L + front + back, W + 3.5 * D * q, H + (S.road ? 1.75 : 3.5) * D * q], front, dir: f, up };
   }
   function build(cells) {
     const { box, L, W, H, c, front } = geo, fits = Math.cbrt(box[0] * box[1] * box[2] / cells);
@@ -98,14 +99,20 @@
     const o = [(front + L / 2) / dx, ny / 2, S.road ? 1 + H / 2 / dx : nz / 2], at = k => o[k] - c[k] / dx, n = geo.pos.length, pos = new Float32Array(n);
     if (ref) for (let k = 0; k < (S.road ? 2 : 3); k++) { const d = ref.at[k] - at(k); o[k] += d - Math.round(d); } // and the same place in the cells
     for (let i = 0; i < n; i += 3) for (let k = 0; k < 3; k++) pos[i + k] = (geo.pos[i + k] - c[k]) / dx + o[k];
-    const solid = Voxel.solidify(pos, nx, ny, nz); Voxel.sealCavities(solid, nx, ny, nz); outward(pos, geo.nrm, solid, nx, ny, nz);
-    const s = new Solver.LBM(dev, kernels, nx, ny, nz, solid, S.road, pos); s.dx = dx; s.o = o; s.at = [0, 1, 2].map(at); s.pos = pos;
+    const split = n - 9 * (mesh.sheets || 0), sheet = pos.subarray(split), solid = Voxel.solidify(pos.subarray(0, split), nx, ny, nz); if (sheet.length) Voxel.addSheets(sheet, solid, nx, ny, nz); Voxel.sealCavities(solid, nx, ny, nz); outward(pos, geo.nrm, solid, nx, ny, nz, split);
+    const s = new Solver.LBM(dev, kernels, nx, ny, nz, solid, S.road, bothSides(pos, split)); s.dx = dx; s.o = o; s.at = [0, 1, 2].map(at); s.pos = pos; s.split = split;
     s.box = [[o[0] - L/2/dx, o[1] - W/2/dx, o[2] - H/2/dx], [o[0] + L/2/dx, o[1] + W/2/dx, o[2] + H/2/dx]]; setAir(s); return s;
   }
+  // A surface without thickness is a wall on both its sides, so the solver gets every triangle once per side.
+  function bothSides(pos, split) {
+    const m = pos.length - split; if (!m) return pos; const o = new Float32Array(pos.length + m); o.set(pos);
+    for (let i = 0; i < m; i += 9) for (let k = 0; k < 3; k++) { o[pos.length + i + k] = pos[split + i + k]; o[pos.length + i + 3 + k] = pos[split + i + 6 + k]; o[pos.length + i + 6 + k] = pos[split + i + 3 + k]; }
+    return o;
+  }
   // Some files have triangles that face inwards. Turn those around, so colours are read on the air side.
-  function outward(pos, nrm, solid, nx, ny, nz) {
+  function outward(pos, nrm, solid, nx, ny, nz, end) {
     const full = (x, y, z) => { x |= 0; y |= 0; z |= 0; return x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz && solid[x + nx * (y + ny * z)]; };
-    for (let i = 0; i < pos.length; i += 9) {
+    for (let i = 0; i < end; i += 9) {
       const p = [0, 1, 2].map(k => (pos[i + k] + pos[i + 3 + k] + pos[i + 6 + k]) / 3), n = norm([0, 1, 2].map(k => nrm[i + k] + nrm[i + 3 + k] + nrm[i + 6 + k]));
       if (full(p[0] + 1.6 * n[0], p[1] + 1.6 * n[1], p[2] + 1.6 * n[2]) && !full(p[0] - 1.6 * n[0], p[1] - 1.6 * n[1], p[2] - 1.6 * n[2])) for (let k = 0; k < 9; k++) nrm[i + k] = -nrm[i + k];
     }
@@ -266,22 +273,22 @@
   // ---------- reading one spot ----------
   const place3 = m => m.map((v, k) => sim.o[k] + v / sim.dx), aspect = () => $('view').clientWidth / Math.max(1, $('view').clientHeight);
   function hit(e, withSlice) { // what the pointer touches: { p, n } in cells
-    const b = $('view').getBoundingClientRect(), { o, d } = Scene.ray(cam, aspect(), (e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), P = sim.pos; let best = 1/0, n = null;
+    const b = $('view').getBoundingClientRect(), { o, d } = Scene.ray(cam, aspect(), (e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), P = sim.pos; let best = 1/0, n = null, thin = false;
     for (let i = 0; i < P.length; i += 9) {
       const ax = P[i+3]-P[i], ay = P[i+4]-P[i+1], az = P[i+5]-P[i+2], bx = P[i+6]-P[i], by = P[i+7]-P[i+1], bz = P[i+8]-P[i+2], hx = d[1]*bz-d[2]*by, hy = d[2]*bx-d[0]*bz, hz = d[0]*by-d[1]*bx, det = ax*hx+ay*hy+az*hz; if (det > -1e-12 && det < 1e-12) continue;
       const sx = o[0]-P[i], sy = o[1]-P[i+1], sz = o[2]-P[i+2], u = (sx*hx+sy*hy+sz*hz)/det; if (u < 0 || u > 1) continue; const qx = sy*az-sz*ay, qy = sz*ax-sx*az, qz = sx*ay-sy*ax, v = (d[0]*qx+d[1]*qy+d[2]*qz)/det; if (v < 0 || u + v > 1) continue;
-      const t = (bx*qx+by*qy+bz*qz)/det; if (t > 0 && t < best) { best = t; n = [ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx]; }
+      const t = (bx*qx+by*qy+bz*qz)/det; if (t > 0 && t < best) { best = t; thin = i >= sim.split; n = [ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx]; }
     }
     if (n) { n = norm(n); if (dot(n, d) > 0) n = n.map(v => -v); }
     if (withSlice && S.slice && (S.fill || S.contours || S.arrows)) { const c = cut(), t = (c.at - o[c.axis]) / d[c.axis], p = o.map((v, k) => v + d[k] * t), N = [sim.nx, sim.ny, sim.nz]; if (t > 0 && t < best && p.every((v, k) => v > 1 && v < N[k] - 1)) return { p, n: [0, 0, 0] }; }
-    return n ? { p: o.map((v, k) => v + d[k] * best), n } : null;
+    return n ? { p: o.map((v, k) => v + d[k] * best), n, thin } : null;
   }
   async function readProbe() {
     if (!probe || probe.busy || !sim) return; const s = sim, q = probe, N = [s.nx, s.ny, s.nz]; q.busy = true;
     const at = async (tex, off) => { const p = place3(q.m).map((v, k) => v + q.n[k] * off), b = p.map((v, k) => Math.max(0, Math.min(N[k] - 2, Math.floor(v - 0.5)))), f = p.map((v, k) => Math.max(0, Math.min(1, v - 0.5 - b[k]))), d = await s.pull(tex, b, [2, 2, 2]);
       return [0, 1, 2, 3].map(c => { let t = 0; for (let i = 0; i < 8; i++) t += d[i * 4 + c] * (i & 1 ? f[0] : 1 - f[0]) * (i & 2 ? f[1] : 1 - f[1]) * (i & 4 ? f[2] : 1 - f[2]); return t; }); };
     try { // pressure right at the skin, the rest just outside it
-      const a = await at(s.field, 2), e = s.extra ? await at(s.extra, 2) : null; if (q.n.some(v => v)) a[3] = (await at(s.field, 0.9))[3]; if (s !== sim || q !== probe) return;
+      const a = await at(s.field, 2), e = s.extra ? await at(s.extra, 2) : null; if (q.n.some(v => v) && !q.thin) a[3] = (await at(s.field, 0.9))[3]; if (s !== sim || q !== probe) return;
       const sp = Math.hypot(a[0], a[1], a[2]), v = { speed: sp, u: a[0], v: a[1], w: a[2], cp: a[3], cp0: a[3] + sp * sp, ...(e ? { vortx: e[0], vort: e[1], q: e[2], turb: e[3] } : {}) }; q.v = v;
       const list = [...new Set(['speed', 'cp', ...used()])].filter(x => x in v); $('probe').lastElementChild.replaceChildren(...list.map(x => Object.assign(document.createElement('span'), { textContent: `${Fields.get(x).name} ${inUnit(x, v[x])} ${unitOf(x).name}`, style: 'display:block' }))); place();
     } catch (x) { if (s === sim) console.warn(x); } finally { q.busy = false; }
@@ -397,7 +404,7 @@
       if (e.ctrlKey || hold.b === 2) pan(dx, dy); else if (e.shiftKey) zoom(Math.exp(dy * 0.006)); else if (e.altKey) roll(dx * 0.008); else rotate(dx * 0.008, dy * 0.008); });
     const end = e => { const h = hold; hold = null; c.classList.remove('turning'); if (!h || !sim || h.moved >= 4 || e.type !== 'pointerup') return;
       if (h.b === 1) { const now = performance.now(); if (now - last < 350) { cam.start = false; fit(); pivot = null; last = 0; return; } last = now; const t = hit(e); pivot = t ? t.p.map((v, k) => (v - sim.o[k]) * sim.dx) : null; if (t) flash(e); }
-      else if (h.b === 0) { const t = hit(e, true); probe = t ? { m: t.p.map((v, k) => (v - sim.o[k]) * sim.dx), n: t.n } : null; $('probe').lastElementChild.textContent = '…'; dirty = true; if (probe) setTimeout(readProbe, 60); place(); } };
+      else if (h.b === 0) { const t = hit(e, true); probe = t ? { m: t.p.map((v, k) => (v - sim.o[k]) * sim.dx), n: t.n, thin: t.thin } : null; $('probe').lastElementChild.textContent = '…'; dirty = true; if (probe) setTimeout(readProbe, 60); place(); } };
     c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end); c.addEventListener('contextmenu', e => e.preventDefault()); c.addEventListener('auxclick', e => e.preventDefault());
     c.addEventListener('wheel', e => { e.preventDefault(); if (cam && sim) zoom(Math.exp((S.reverse ? 1 : -1) * Math.max(-150, Math.min(150, e.deltaY)) * 0.0015), e); }, { passive: false });
     c.addEventListener('keydown', e => { if (!cam || !sim) return; const k = e.key, step = (e.shiftKey ? 90 : arrowStep) * Math.PI / 180, A = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];

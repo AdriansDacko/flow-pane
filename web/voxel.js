@@ -88,6 +88,34 @@ const Voxel = (() => {
     function mark(q, base) { if (q >= 0 && q < na) votes[base + q * stride[a]] = 8; }
   }
 
+  // Surface bodies have no inside, so they become a wall one cell thick with air on both sides.
+  // Every triangle marks the cells it crosses, seen along all three axes. Adds to solid.
+  // Closed surface bodies come in as solids instead. Several open ones that enclose a space are filled by sealCavities.
+  function addSheets(tri, solid, nx, ny, nz) {
+    const dim = [nx, ny, nz], stride = [1, nx, nx * ny], sheet = new Set();
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3, c = (a + 2) % 3, nb = dim[b], nc = dim[c], na = dim[a], jb = 0.5 + 1.3717e-4, jc = 0.5 + 2.1931e-4;
+      for (let t = 0; t < tri.length; t += 9) {
+        const ax = tri[t + a], bx = tri[t + b], cx = tri[t + c], ay = tri[t + 3 + a], by = tri[t + 3 + b], cy = tri[t + 3 + c], az = tri[t + 6 + a], bz = tri[t + 6 + b], cz = tri[t + 6 + c];
+        const area = (by - bx) * (cz - cx) - (bz - bx) * (cy - cx); if (!(Math.abs(area) > 1e-12)) continue; const s = area > 0 ? 1 : -1;
+        const b0 = Math.max(0, Math.ceil(Math.min(bx, by, bz) - jb)), b1 = Math.min(nb - 1, Math.floor(Math.max(bx, by, bz) - jb)), c0 = Math.max(0, Math.ceil(Math.min(cx, cy, cz) - jc)), c1 = Math.min(nc - 1, Math.floor(Math.max(cx, cy, cz) - jc));
+        for (let j = c0; j <= c1; j++) for (let i = b0; i <= b1; i++) {
+          const p = i + jb, q = j + jc, w0 = ((by - p) * (cz - q) - (bz - p) * (cy - q)) * s, w1 = ((bz - p) * (cx - q) - (bx - p) * (cz - q)) * s, w2 = ((bx - p) * (cy - q) - (by - p) * (cx - q)) * s;
+          if (w0 < 0 || w1 < 0 || w2 < 0) continue; const h = Math.floor((w0 * ax + w1 * ay + w2 * az) / (w0 + w1 + w2)); if (h < 0 || h >= na) continue;
+          const k = i * stride[b] + j * stride[c] + h * stride[a]; sheet.add(k); solid[k] = 1;
+        }
+      }
+    }
+    // Where two wall cells only touch along an edge, air could slip through diagonally. Fill one of the two corners.
+    for (const k of sheet) {
+      const at = [k % nx, ((k / nx) | 0) % ny, (k / (nx * ny)) | 0];
+      for (let a = 0; a < 2; a++) for (let b = a + 1; b < 3; b++) for (const s of [1, -1]) {
+        const y = at[b] + s; if (at[a] + 1 >= dim[a] || y < 0 || y >= dim[b]) continue; const i = k + stride[a], j = k + s * stride[b];
+        if (solid[i + s * stride[b]] && !solid[i] && !solid[j]) solid[i] = 1;
+      }
+    }
+  }
+
   // Fill closed cavities: the flow can never get in, so do not waste cells on them.
   function sealCavities(solid, nx, ny, nz) {
     const N = nx * ny * nz, seen = new Uint8Array(N), stack = new Int32Array(N);
@@ -140,6 +168,6 @@ const Voxel = (() => {
     return out;
   }
 
-  return { solidify, sealCavities, wallNormals };
+  return { solidify, addSheets, sealCavities, wallNormals };
 })();
 if (typeof module !== 'undefined') module.exports = Voxel;

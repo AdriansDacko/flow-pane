@@ -18,7 +18,7 @@ using SolidWorks.Interop.swconst;
 using SolidWorks.Interop.swpublished;
 
 [assembly: AssemblyTitle("Flow Pane")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
 [assembly: ComVisible(false)]
 
 namespace FlowPane
@@ -219,6 +219,7 @@ namespace FlowPane
             uint hash = m.Hash(); bool same = key == shownKey;
             if (same && hash == shownHash && !force) return; // a rebuild that did not change the shape
             force = false; shownKey = key; shownHash = hash;
+            Log.Write(m.Triangles + " triangles, " + m.Sheets + " of them open surfaces" + (m.Skipped > 0 ? ", " + m.Skipped + " components not read" : ""));
             string file = m.Save(pane.MeshFolder);
             pane.Send("{\"type\":\"mesh\",\"url\":\"mesh/" + file + "\",\"name\":" + Json(title) + ",\"up\":\"" + up + "\",\"keep\":" + (same ? "true" : "false") +
                 (m.Skipped > 0 ? ",\"warn\":" + Json(m.Skipped + (m.Skipped == 1 ? " component could not be read" : " components could not be read") + ". Set lightweight or large-assembly components to resolved, then press Reload.") : "") + "}");
@@ -262,12 +263,14 @@ namespace FlowPane
     // Collects the triangles SOLIDWORKS already uses to draw the model.
     sealed class MeshReader
     {
-        readonly List<float[]> pos = new List<float[]>(), nrm = new List<float[]>();
-        public int Triangles, Skipped;
+        // Solids first, then surfaces. The pane fills solids, and treats open surfaces as thin walls with air on both sides.
+        readonly List<float[]> pos = new List<float[]>(), nrm = new List<float[]>(), sheetPos = new List<float[]>(), sheetNrm = new List<float[]>();
+        public int Triangles, Sheets, Skipped;
 
         public void Part(PartDoc part)
         {
-            if (!Bodies(part.GetBodies2((int)swBodyType_e.swSolidBody, true), null)) Bodies(part.GetBodies2((int)swBodyType_e.swSheetBody, true), null);
+            Bodies(part.GetBodies2((int)swBodyType_e.swSolidBody, true), null, false, false);
+            Bodies(part.GetBodies2((int)swBodyType_e.swSheetBody, true), null, true, false);
         }
 
         public void Assembly(AssemblyDoc asm)
@@ -282,8 +285,9 @@ namespace FlowPane
                 if (smallest > 0 && Diagonal(c.GetBox(false, false) as double[]) < smallest) continue;
                 MathTransform mt = c.Transform2; double[] t = mt == null ? null : mt.ArrayData as double[];
                 int before = Triangles; object info;
-                if (!Bodies(c.GetBodies3((int)swBodyType_e.swSolidBody, out info), t)) Bodies(c.GetBodies3((int)swBodyType_e.swSheetBody, out info), t);
-                if (Triangles == before) Add(c.GetTessTriangles(true) as float[], c.GetTessNorms() as float[], t); // lightweight components
+                Bodies(c.GetBodies3((int)swBodyType_e.swSolidBody, out info), t, false, false);
+                Bodies(c.GetBodies3((int)swBodyType_e.swSheetBody, out info), t, true, true); // this list also holds hidden construction surfaces
+                if (Triangles == before) Add(c.GetTessTriangles(true) as float[], c.GetTessNorms() as float[], t, false); // lightweight components
                 if (Triangles == before) Skipped++;
             }
         }
@@ -294,19 +298,31 @@ namespace FlowPane
             double x = b[3] - b[0], y = b[4] - b[1], z = b[5] - b[2]; return Math.Sqrt(x * x + y * y + z * z);
         }
 
-        bool Bodies(object bodies, double[] t)
+        void Bodies(object bodies, double[] t, bool sheets, bool onlyVisible)
         {
-            object[] list = bodies as object[]; if (list == null) return false;
-            int before = Triangles;
+            object[] list = bodies as object[]; if (list == null) return;
             foreach (object o in list)
             {
                 Body2 body = o as Body2; object[] faces = body == null ? null : body.GetFaces() as object[]; if (faces == null) continue;
-                foreach (object f in faces) { Face2 face = (Face2)f; Add(face.GetTessTriangles(true) as float[], face.GetTessNorms() as float[], t); }
+                if (onlyVisible && !body.Visible) continue;
+                bool open = sheets && IsOpen(body);
+                foreach (object f in faces) { Face2 face = (Face2)f; Add(face.GetTessTriangles(true) as float[], face.GetTessNorms() as float[], t, open); }
             }
-            return Triangles > before;
         }
 
-        void Add(float[] p, float[] n, double[] t)
+        // A surface body with a free edge is open. One without, such as a knitted closed skin, encloses a volume like a solid.
+        static bool IsOpen(Body2 body)
+        {
+            object[] edges = body.GetEdges() as object[]; if (edges == null) return false;
+            foreach (object o in edges)
+            {
+                object[] sides = ((Edge)o).GetTwoAdjacentFaces2() as object[];
+                if (sides == null || sides.Length < 2 || sides[0] == null || sides[1] == null) return true;
+            }
+            return false;
+        }
+
+        void Add(float[] p, float[] n, double[] t, bool sheet)
         {
             if (p == null || p.Length < 9) return;
             int len = p.Length / 9 * 9; bool has = n != null && n.Length >= len;
@@ -334,26 +350,26 @@ namespace FlowPane
                 double l = Math.Sqrt(cx * cx + cy * cy + cz * cz); if (l == 0) l = 1; if (flip) l = -l;
                 for (int k = 0; k < 9; k += 3) { N[i + k] = (float)(cx / l); N[i + k + 1] = (float)(cy / l); N[i + k + 2] = (float)(cz / l); }
             }
-            pos.Add(P); nrm.Add(N); Triangles += len / 9;
+            (sheet ? sheetPos : pos).Add(P); (sheet ? sheetNrm : nrm).Add(N); Triangles += len / 9; if (sheet) Sheets += len / 9;
         }
         static void Swap(float[] a, int i, int j) { float v = a[i]; a[i] = a[j]; a[j] = v; }
 
         public uint Hash()
         {
             uint h = 2166136261;
-            foreach (float[] p in pos) for (int i = 0; i < p.Length; i++) unchecked { h = (h ^ (uint)(int)Math.Round(p[i] * 1e6)) * 16777619; }
+            foreach (List<float[]> set in new[] { pos, sheetPos }) { foreach (float[] p in set) for (int i = 0; i < p.Length; i++) unchecked { h = (h ^ (uint)(int)Math.Round(p[i] * 1e6)) * 16777619; } unchecked { h = (h ^ (uint)set.Count) * 16777619; } }
             return h;
         }
 
-        // 'FLW1', triangle count, 1, positions in metres, normals.
+        // 'FLW2', triangle count, how many of them (the last ones) are open surfaces, positions in metres, normals.
         public string Save(string folder)
         {
             foreach (string old in Directory.GetFiles(folder, "*.bin")) { try { File.Delete(old); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
             string name = Guid.NewGuid().ToString("N") + ".bin";
             using (BinaryWriter w = new BinaryWriter(new BufferedStream(File.Create(Path.Combine(folder, name)), 1 << 20)))
             {
-                w.Write(0x31574c46); w.Write(Triangles); w.Write(1);
-                foreach (List<float[]> set in new[] { pos, nrm }) foreach (float[] a in set) { byte[] b = new byte[a.Length * 4]; Buffer.BlockCopy(a, 0, b, 0, b.Length); w.Write(b); }
+                w.Write(0x32574c46); w.Write(Triangles); w.Write(Sheets);
+                foreach (List<float[]> set in new[] { pos, sheetPos, nrm, sheetNrm }) foreach (float[] a in set) { byte[] b = new byte[a.Length * 4]; Buffer.BlockCopy(a, 0, b, 0, b.Length); w.Write(b); }
             }
             return name;
         }
