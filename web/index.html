@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flow Pane</title>
+<style>
+:root{--bg:#13171c;--sheet:#1b2128;--line:#2e3740;--text:#e8edf1;--dim:#95a3af;--hi:#ffa855;--good:#6fd0b0;--bad:#ff8a70;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none}
+[hidden]{display:none!important}
+#stage{position:relative;flex:1;min-height:180px;overflow:hidden}#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:default;touch-action:none;outline:none}#view.turning{cursor:grabbing}
+#top{position:absolute;left:8px;right:8px;top:8px;display:flex;gap:6px;align-items:flex-start;pointer-events:none}#top>div{flex:0 1 auto;min-width:0;margin-right:auto;background:rgba(19,23,28,.82);border-radius:6px;padding:4px 10px 5px}#top button,#top select{pointer-events:auto;flex:none;width:auto}
+#name{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#status{color:var(--dim)}#status::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hi);margin-right:6px}#status[data-on="1"]::before{background:var(--good)}
+#note{position:absolute;left:12px;right:12px;bottom:12px;background:var(--sheet);border:1px solid var(--line);border-radius:6px;padding:8px 10px}#note.bad{border-color:var(--bad)}
+#empty{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:24px;background:var(--bg)}#empty p{margin:0;max-width:26ch;font-size:15px}
+#legend{position:absolute;left:8px;bottom:8px;width:178px;background:rgba(19,23,28,.82);border-radius:6px;padding:6px 8px;color:#c4ced6;font-size:11px;pointer-events:none;display:grid;gap:7px}#legend:empty{display:none}.bar{height:6px;border-radius:3px;margin:3px 0 1px}.ticks{position:relative;display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}.ticks span:nth-child(2){position:absolute;transform:translateX(-50%)}
+#triad{position:absolute;right:6px;bottom:6px;width:74px;height:74px;pointer-events:none;font:600 11px "Segoe UI",system-ui,sans-serif}#triad text{paint-order:stroke;stroke:rgba(19,23,28,.75);stroke-width:2.5px}
+#probe{position:absolute;left:0;top:0;pointer-events:none}#probe i{position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:var(--hi);border:2px solid #13171c}#probe div{position:absolute;left:12px;top:-12px;background:rgba(19,23,28,.9);border:1px solid var(--line);border-radius:6px;padding:4px 8px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}#probe.left div{left:auto;right:12px}
+#panel{background:var(--sheet);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:62%}#fixed{padding:10px 12px 0;flex:none}.page{padding:10px 12px 14px;overflow:auto;flex:1;min-height:0}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 6px}dt{color:var(--dim);font-size:12px}dd{margin:0;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+dd.good{color:var(--good)}dd.bad{color:var(--bad)}dd.dim{color:var(--dim);font-size:12px;font-weight:400;line-height:25px}
+.why{color:var(--dim);font-size:12px;margin:8px 0 0}
+h3{font-size:13px;font-weight:600;margin:16px 0 0}.page>h3:first-child,.group:first-child>h3{margin-top:0}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px}.row>label:first-child:not(.tick),.row>span:first-child{width:84px;color:var(--dim);flex:none}
+button,select,input[type=number]{font:inherit;color:var(--text);background:#28313a;border:1px solid var(--line);border-radius:5px;padding:4px 10px;min-height:28px}button,select{cursor:pointer}button:hover:not(:disabled),select:hover{background:#323d48}button:disabled{color:#66727d;cursor:default}
+input[type=number]{width:76px;min-width:0;padding:4px 6px;user-select:text;-webkit-user-select:text}
+:focus-visible{outline:2px solid var(--hi);outline-offset:1px}
+.seg{display:flex;flex:1}.seg button{flex:1;border-radius:0;margin-left:-1px;padding:4px 6px}.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}[aria-pressed=true],[aria-selected=true]{background:#dfe6ec!important;color:#13171c;border-color:#dfe6ec}
+.layers{display:grid;grid-template-columns:repeat(4,auto);gap:6px;margin-top:8px}.layers button{padding:4px 2px}
+.tabs{display:flex;margin-top:10px;border-bottom:1px solid var(--line);gap:2px}.tabs button{border:0;background:none;border-radius:5px 5px 0 0;padding:6px 12px;color:var(--dim)}.tabs [aria-selected=true]{background:none!important;color:var(--text);box-shadow:inset 0 -2px var(--hi)}
+input[type=range]{flex:1;min-width:0;accent-color:var(--hi)}.val{min-width:62px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tick{display:flex;gap:6px;align-items:center;cursor:pointer}.tick input{accent-color:var(--hi);margin:0;width:15px;height:15px;flex:none}.ticksrow{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:9px}
+select{flex:1;min-width:0}#tech{color:var(--dim);font-size:12px;margin:10px 0 0}
+.swatch{width:28px;min-height:28px;padding:0;border-radius:5px;flex:none}input[type=color]{width:40px;height:28px;padding:2px;background:#28313a;border:1px solid var(--line);border-radius:5px;cursor:pointer;flex:none}
+#rangeRow input{flex:1;width:50px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td{padding:3px 0;border-bottom:1px solid var(--line)}td:first-child{color:var(--dim)}td:last-child{text-align:right;font-weight:600}
+#plot{position:relative;margin-top:8px;min-height:120px}#plot svg{display:block;max-width:100%}#plot text{fill:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}#plot .grid{stroke:#2a333c}#plot .axis{stroke:#5a6772}#plot .cross{stroke:#8896a2}.plotkey{display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--dim);font-size:12px}.plotkey span:first-child{color:var(--text)}.plotkey i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.tip{position:absolute;background:#0f1317;border:1px solid var(--line);border-radius:5px;padding:4px 8px;font-size:12px;pointer-events:none;white-space:nowrap}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+@media(max-width:350px){
+#top{flex-wrap:wrap}#top>div{flex:1 0 100%;margin:0}#top button,#top select{padding:2px 8px;font-size:12px}#legend{width:136px}
+#fixed{padding:8px 8px 0}.page{padding:8px 8px 12px}dl{grid-template-columns:1fr 1fr}dl div:last-child{grid-column:1/-1;display:flex;gap:8px;align-items:baseline}dd{font-size:16px}
+.layers{grid-template-columns:1fr 1fr}.row{flex-wrap:wrap;gap:6px}.row>label:first-child:not(.tick),.row>span:first-child{width:100%;margin-bottom:-4px}.row>.seg{flex:1 0 100%}.seg button{font-size:12px;padding:4px 2px}button{padding:4px 8px}.row>input[type=range]{flex:1 1 60px}.tabs button{padding:6px 9px}
+}
+@media(min-width:760px){body{flex-direction:row}#panel{width:340px;max-height:none;border-top:0;border-left:1px solid var(--line)}#stage{min-height:0}}
+</style></head><body>
+<div id="stage"><canvas id="view" tabindex="0" aria-label="Flow around the part"></canvas>
+<svg id="triad" viewBox="-37 -37 74 74" aria-hidden="true"></svg><div id="legend"></div>
+<div id="probe" hidden><i></i><div></div></div>
+<div id="top"><div><div id="name"></div><div id="status">Waiting for a part</div></div>
+<select id="look" aria-label="Standard views"><option value="">View</option><option value="fit">Zoom to fit</option><option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option><option value="iso">Isometric</option></select>
+<button id="again" title="Read the part again">Reload</button><button id="pop" title="Open in a bigger window, or put it back">Pop out</button></div>
+<div id="empty"><p id="hint"></p><div class="row"><button id="open">Open an STL file</button><button id="sample">Try a sample car</button></div><input type="file" id="file" accept=".stl" hidden aria-label="STL file"></div>
+<div id="note" hidden></div></div>
+<div id="panel" hidden>
+<div id="fixed"><dl><div><dt>Drag</dt><dd id="drag">–</dd></div><div><dt>Cd × area</dt><dd id="cda">–</dd></div><div><dt>Against saved</dt><dd id="change">–</dd></div></dl>
+<div class="row" style="margin-top:0"><button id="save">Save to compare</button><button id="run">Pause</button></div>
+<div class="tabs" role="tablist"><button role="tab" data-tab="show">Show</button><button role="tab" data-tab="results">Results</button><button role="tab" data-tab="setup">Setup</button></div></div>
+
+<div class="page" data-page="show">
+<div class="layers" style="margin-top:0"><button data-layer="lines">Smoke</button><button data-layer="dots">Particles</button><button data-layer="slice">Slice</button><button data-layer="iso">Iso-surface</button></div>
+<div class="group" id="gAir"><h3>Smoke and particles</h3>
+<div class="row"><label for="airField">Coloured by</label><select id="airField" data-fields></select></div>
+<div class="row"><label for="amount">Amount</label><input type="range" id="amount" min="0" max="1" step="0.01"></div>
+<div class="row"><span>Start from</span><div class="seg"><button data-seed="box">In front</button><button data-seed="slice">On the slice</button></div></div></div>
+<div class="group" id="gSlice"><h3>Slice</h3>
+<div class="row"><label for="sliceField">Shows</label><select id="sliceField" data-fields></select></div>
+<div class="row"><span>Cut</span><div class="seg"><button data-axis="side">Along</button><button data-axis="top">Flat</button><button data-axis="front">Across</button></div></div>
+<div class="row"><label for="at">Position</label><input type="range" id="at" min="0" max="1" step="0.002"></div>
+<div class="ticksrow"><label class="tick"><input type="checkbox" data-tick="fill">Colours</label><label class="tick"><input type="checkbox" data-tick="arrows">Arrows</label><label class="tick"><input type="checkbox" data-tick="contours">Contour lines</label></div></div>
+<div class="group" id="gIso"><h3>Iso-surface</h3>
+<div class="row"><label for="isoField">Where</label><select id="isoField" data-fields></select></div>
+<div class="row"><label for="level">Equals</label><input type="range" id="level" min="0" max="1" step="0.002"><span class="val" id="levelv"></span></div>
+<div class="row"><label for="isoColor">Coloured by</label><select id="isoColor" data-fields></select></div>
+<div class="ticksrow"><label class="tick"><input type="checkbox" data-tick="isoGhost">See-through</label></div></div>
+<div class="group"><h3>Part</h3>
+<div class="row"><label for="partField">Coloured by</label><select id="partField" data-fields="Plain grey"></select></div>
+<div class="ticksrow"><label class="tick"><input type="checkbox" data-tick="brushed">Flow lines on the surface</label><label class="tick"><input type="checkbox" data-tick="ghost">See-through</label></div></div>
+<div class="group"><h3>Colours</h3>
+<div class="row"><label for="bg">Background</label><button class="swatch" data-bg="#13171c" style="background:#13171c" aria-label="Dark background"></button><button class="swatch" data-bg="#6b7680" style="background:#6b7680" aria-label="Grey background"></button><button class="swatch" data-bg="#dfe5ea" style="background:#dfe5ea" aria-label="Light background"></button><button class="swatch" data-bg="#ffffff" style="background:#fff" aria-label="White background"></button><input type="color" id="bg"></div>
+<div class="row"><label for="palette">Colour map</label><select id="palette"><option value="auto">Matched to each quantity</option><option value="rainbow">Rainbow</option><option value="viridis">Viridis</option><option value="grey">Grey</option></select></div>
+<div class="row"><label for="units">Units</label><select id="units"><option value="kmh">km/h and Pa</option><option value="ms">m/s and Pa</option><option value="coef">Coefficients (Cp, U/D)</option></select></div>
+<div class="row"><label for="rangeOf">Range of</label><select id="rangeOf"></select></div>
+<div class="row" id="rangeRow"><span id="rangeUnit"></span><input type="number" id="rmin" step="any" aria-label="Lowest value"><span>to</span><input type="number" id="rmax" step="any" aria-label="Highest value"><button id="rauto">Auto</button></div>
+<div class="ticksrow"><label class="tick"><input type="checkbox" data-tick="avg">Average over time</label></div></div>
+</div>
+
+<div class="page" data-page="results" hidden>
+<table id="numbers"></table>
+<p class="why">Drag is approximate. Use it to compare versions, not as the final number.</p>
+<h3>Chart</h3>
+<div class="row"><select id="plotOf" aria-label="Chart"><option value="history">Forces over time</option><option value="build">Drag added up from the nose</option><option value="length">Drag along the length</option><option value="cpline">Pressure along the middle</option><option value="wake">Speed behind the part</option></select></div>
+<div id="plot"></div>
+<div class="btns"><button id="shot">Save picture</button><button id="film">Record video</button><button id="csv">Save numbers (CSV)</button><button id="vtk">Save 3D data (VTK)</button></div>
+<p class="why" id="probehint">Click the part or the slice to read the values at that spot.</p>
+</div>
+
+<div class="page" data-page="setup" hidden>
+<div class="row"><label for="speed">Speed</label><input type="range" id="speed" min="1" max="200" step="1"><span class="val" id="speedv"></span></div>
+<div class="row"><label for="cells">Cells</label><input type="range" id="cells" min="0" max="1" step="0.005"><input type="number" id="cellsv" min="0.2" step="0.1" aria-label="Cells in millions"><span>M</span></div>
+<p class="why" id="cellinfo" style="margin-top:4px"></p>
+<div class="row"><label for="flow">Air toward</label><select id="flow"><option value="auto">Auto</option><option>+X</option><option>-X</option><option>+Y</option><option>-Y</option><option>+Z</option><option>-Z</option></select></div>
+<div class="row"><label for="up">Up</label><select id="up"><option value="auto">Auto</option><option>+Y</option><option>+Z</option><option>+X</option><option>-Y</option><option>-Z</option><option>-X</option></select></div>
+<div class="row"><label for="yaw">Side wind</label><input type="range" id="yaw" min="-30" max="30" step="1"><span class="val" id="yawv"></span></div>
+<div class="row"><label for="pitch">Nose up</label><input type="range" id="pitch" min="-20" max="20" step="0.5"><span class="val" id="pitchv"></span></div>
+<div class="row"><label for="fluid">Fluid</label><select id="fluid"><option value="air">Air</option><option value="water">Water</option></select></div>
+<div class="row"><label for="room">Air around</label><select id="room"><option value="0.7">Tight, finer cells</option><option value="1">Normal</option><option value="1.6">Wide, less wall effect</option></select></div>
+<div class="ticksrow"><label class="tick"><input type="checkbox" id="road">Moving road under the part</label></div>
+<h3>View</h3>
+<div class="ticksrow"><label class="tick" id="followRow"><input type="checkbox" data-tick="follow">Turn with the SOLIDWORKS view</label><label class="tick"><input type="checkbox" data-tick="perspective">Perspective</label><label class="tick"><input type="checkbox" data-tick="reverse">Reverse wheel zoom</label></div>
+<p class="why">Middle button turns, Ctrl + middle moves, Shift + middle zooms, Alt + middle rolls. Middle-click the part to turn around that point. F fits, arrow keys turn, Ctrl + 1 to 7 are the standard views.</p>
+<p id="tech"></p></div></div>
+<script src="voxel.js"></script><script src="solver.js"></script><script src="fields.js"></script><script src="scene.js"></script><script src="plots.js"></script><script src="app.js"></script></body></html>

@@ -1,0 +1,6 @@
+const V=require('../web/voxel.js');global.window={};
+function box(x0,y0,z0,x1,y1,z1){const v=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];const q=[[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];const t=[];for(const[a,b,c,d]of q)t.push(...v[a],...v[b],...v[c],...v[a],...v[c],...v[d]);return new Float32Array(t)}
+function run(tri,n=48){const s=V.solidify(tri,n,n,n),ix=new Uint32Array(n**3),cells=[];for(let z=1;z<n-1;z++)for(let y=1;y<n-1;y++)for(let x=1;x<n-1;x++){const i=x+n*(y+n*z);if(s[i])continue;let w=0;for(let d=0;d<27;d++){const a=d%3-1,b=((d/3)|0)%3-1,c=((d/9)|0)-1;if(Math.abs(a)+Math.abs(b)+Math.abs(c)<3&&s[i+a+n*(b+n*c)])w=1}if(w){cells.push([x,y,z]);ix[i]=cells.length}}return{cells,N:V.wallNormals(tri,ix,cells.length,n,n,n)}}
+let r=run(box(16,16,16,32,32,32));const show=(x,y,z)=>{const i=r.cells.findIndex(c=>c[0]===x&&c[1]===y&&c[2]===z);return[x,y,z]+' -> '+[...r.N.slice(i*4,i*4+4)].map(v=>v.toFixed(2))};
+console.log('cube top, from the front edge inwards:');for(const x of[15,16,17,18,24])console.log(' ',show(x,24,32));
+r=run(box(8,8,20.4,40,40,20.55));console.log('thin panel, middle:',show(24,24,r.cells.find(c=>c[0]===24&&c[1]===24)[2]));

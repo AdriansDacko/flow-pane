@@ -1,0 +1,5 @@
+install-log*.txt
+*.zip
+web/mesh/
+test/out/
+__pycache__/
