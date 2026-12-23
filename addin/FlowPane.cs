@@ -193,6 +193,7 @@ namespace FlowPane
             {
                 bool visible = pane.OnScreen;
                 if (visible != awake) { awake = visible; pane.Send("{\"type\":\"sleep\",\"on\":" + (visible ? "false" : "true") + "}"); }
+                if (visible) pane.Send("{\"type\":\"beat\"}"); // tells the page SOLIDWORKS is idle; without it the flow gives way
                 if (!pending && shownKey != null && sw.ActiveDoc == null) Touch(); // the last document closed after its notice, for example past a save question
                 if (!pending || !pane.Ready || (DateTime.Now - changed).TotalMilliseconds < 350) return;
                 ModelDoc2 doc = sw.ActiveDoc as ModelDoc2;

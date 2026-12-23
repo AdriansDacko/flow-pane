@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id), all = q => document.querySelectorAll(q), host = window.chrome && window.chrome.webview;
   const FLUID = { air: { rho: 1.204, nu: 1.51e-5 }, water: { rho: 998, nu: 1.0e-6 } };
   const LIMIT = { first: 0.45e6, least: 0.2e6, readings: 60 }; // cells for the first picture, fewest cells, force readings before a number shows
-  const pace = { busy: 15, calm: 9 }; // milliseconds of GPU work per frame
+  const pace = { busy: 12, calm: 8 }; // milliseconds of GPU work per frame. In between, the GPU rests so SOLIDWORKS can draw.
   const S = { flow: 'auto', up: 'auto', road: false, speed: 25, fluid: 'air', cells: 3, yaw: 0, pitch: 0, room: 1,
     lines: true, dots: false, slice: false, iso: false, airField: 'speed', amount: 0.65, seed: 'box',
     sliceField: 'speed', axis: 'side', at: { side: 0.5, top: 0.5, front: 0.6 }, fill: true, arrows: false, contours: false,
@@ -18,7 +18,8 @@
   S.v3 = 1; S.run = true;
   const keep = () => { try { localStorage.setItem('flowpane', JSON.stringify(S)); } catch (e) { /* not stored */ } };
 
-  let dev, kernels, view, sim, mesh, geo, job = 0, steps = 2, drag = [], history = [], saved = null, cam, dirty = true, avgN = 0, frames = 0, rate = 0, stage = 0, looping = false, asleep = false, saving = false;
+  let dev, kernels, view, sim, mesh, geo, job = 0, steps = 2, drag = [], history = [], saved = null, cam, dirty = true, avgN = 0, frames = 0, rate = 0, stage = 0, looping = false, asleep = false, saving = false, beat = 0;
+  const giveWay = () => beat > 0 && performance.now() - beat > 1500; // SOLIDWORKS reports four times a second that it is idle. When that stops, it needs the graphics card.
   let pivot = null, probe = null, wall = null, plotData = {}, busyWall = false, film = null, most = 16, arrowStep = 15;
   const want = () => Math.min(S.cells, most) * 1e6;
   const state = window.flowpane = { get sim() { return sim; }, get geo() { return geo; }, get cam() { return cam; }, S, LIMIT, load, view: () => view, reading: () => reading(), get saved() { return saved; }, set saved(v) { saved = v; }, setup: () => setup(), pace,
@@ -145,10 +146,10 @@
   const pause = () => new Promise(r => setTimeout(r, 0));
   const passes = () => sim ? sim.steps * sim.U / sim.nx : 0; // how many times the air has crossed the box
   async function loop() {
-    if (looping) return; looping = true;
+    if (looping) return; looping = true; let rest = 0;
     while (sim) {
-      await new Promise(r => requestAnimationFrame(r)); if (document.hidden || asleep || saving) continue;
-      try { await frame(); } catch (e) { note(e.message, true); break; }
+      await new Promise(r => requestAnimationFrame(r)); if (document.hidden || asleep || saving || performance.now() < rest) continue;
+      const t = performance.now(); try { await frame(); const end = performance.now(); rest = !S.run ? 0 : giveWay() ? end + 400 : Math.max(t + 15, end + (end - t) * (passes() < 4 ? 0.25 : 0.7)); } catch (e) { note(e.message, true); break; }
     }
     looping = false;
   }
@@ -164,7 +165,7 @@
     const s = sim, go = S.run, t0 = performance.now(); if (!go && !dirty) return;
     const enc = dev.createCommandEncoder(); let read = null;
     if (go) {
-      s.step(enc, steps); const averaging = S.avg && passes() > 1.2 && !used().includes('turb'); avgN = averaging ? avgN + 1 : 0;
+      if (giveWay()) steps = 1; s.step(enc, steps); const averaging = S.avg && passes() > 1.2 && !used().includes('turb'); avgN = averaging ? avgN + 1 : 0;
       const a = averaging ? Math.max(1 / avgN, 0.004) : 1; if (a !== s.alpha) { s.alpha = a; s.writeParams(); } s.updateField(enc);
       if (frames % 3 === 0) read = s.force(enc);
     }
@@ -178,7 +179,7 @@
       rate = rate * 0.9 + 0.1 * (s.n * steps / ms / 1e3);
       if (stage === 1 && passes() > 1.1) await refine();
     }
-    if (++frames % 8 === 0) readout(); if (frames % 40 === 0 && go) { if (S.tab === 'results') analyse(); } if (probe && frames % 15 === 0) readProbe();
+    if (++frames % 8 === 0 || giveWay()) readout(); if (frames % 40 === 0 && go) { if (S.tab === 'results') analyse(); } if (probe && frames % 15 === 0) readProbe();
   }
 
   const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -209,7 +210,7 @@
   const inUnit = (f, v) => num(v * unitOf(f).k);
   function readout() {
     const r = reading(), p = passes(); $('drag').textContent = r ? num(r.force) + ' N' : '–';
-    $('status').textContent = !S.run ? 'Paused' : stage === 1 ? 'Starting the flow' : p < 1 ? 'Sharpening' : p < 3 ? 'Settling' : 'Steady';
+    $('status').textContent = !S.run ? 'Paused' : giveWay() ? 'Giving way to SOLIDWORKS' : stage === 1 ? 'Starting the flow' : p < 1 ? 'Sharpening' : p < 3 ? 'Settling' : 'Steady';
     $('status').dataset.on = S.run && p >= 3 && stage === 2 ? 1 : 0; $('cda').textContent = r ? num(r.cda) + ' m²' : '–'; $('save').disabled = !r;
     const c = $('change'); if (!saved) { c.textContent = '–'; c.className = ''; }
     else if (saved.setup !== setup()) { c.textContent = 'other settings'; c.className = 'dim'; }
@@ -383,7 +384,7 @@
     addEventListener('drop', e => { e.preventDefault(); take(e.dataTransfer.files[0]); }); on('file', 'change', e => { take(e.target.files[0]); e.target.value = ''; });
     on('open', 'click', () => $('file').click()); $('open').hidden = !!host; if (window.self !== window.top) document.querySelector('.btns').hidden = true; // an embedded page may not save files
     if (host) host.addEventListener('message', async e => { const m = e.data;
-      if (m.type === 'busy') note('Reading ' + m.name + '…'); else if (m.type === 'sleep') { asleep = m.on; dirty = true; } else if (m.type === 'error') note(m.text, true);
+      if (m.type === 'beat') { beat = performance.now(); return; } if (m.type === 'busy') note('Reading ' + m.name + '…'); else if (m.type === 'sleep') { asleep = m.on; dirty = true; } else if (m.type === 'error') note(m.text, true);
       else if (m.type === 'prefs') { S.reverse = m.reverse; if (m.arrow > 0) arrowStep = m.arrow; labels(); } else if (m.type === 'view') { if (S.follow) follow(m.m); }
       else if (m.type === 'none') { job++; const s = sim; sim = null; mesh = null; probe = null; s && setTimeout(() => s.destroy(), 500); $('probe').hidden = true; $('empty').hidden = false; $('panel').hidden = true; $('look').hidden = true; $('name').textContent = ''; note(''); }
       else if (m.type === 'mesh') { try { const r = await fetch(m.url, { cache: 'no-store' }); await load(Object.assign(parseMesh(await r.arrayBuffer()), { up: m.up }), m.name, m.keep); if (m.warn) note(m.warn, true); if (S.follow) host.postMessage('follow 1'); } catch (x) { note(x.message, true); } } });

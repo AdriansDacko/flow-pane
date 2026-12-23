@@ -81,6 +81,8 @@ It covers air or water flowing past a shape. It does not do flow through pipes, 
 
 Tests: `node test/voxel.test.js` and `node test/normals.test.js` check the cells and wall angles. `python test/phys.py` runs a sphere and a cube through the GPU solver, and `test/stability.py` checks that no wave grows by itself in open air.
 
+The flow rests between frames so SOLIDWORKS can draw, and nearly stops when SOLIDWORKS is busy ("Giving way to SOLIDWORKS"). If your PC still feels slow, press Pause or use fewer cells.
+
 If something goes wrong, details are in `%LOCALAPPDATA%\FlowPane\log.txt`.
 
 `lib` holds Microsoft's WebView2 files under their own licence (`lib/LICENSE.txt`).
