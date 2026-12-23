@@ -88,7 +88,10 @@ namespace FlowPane
         readonly SldWorks sw;
         readonly TaskpaneView view;
         readonly Pane pane;
+        // The timers only ask for work. SOLIDWORKS is read when it reports that it is idle: while a file is still
+        // opening, its timers run too, and asking for the view then can leave the part without a window.
         readonly Timer timer = new Timer(), turn = new Timer();
+        bool look, follow;
         double[] angle = new double[9]; // the view angle last sent to the pane
         ModelDoc2 watched; string shownKey, upKey, up = "+Y"; uint shownHash; bool pending = true, force, shownOnce, awake = true;
         DateTime changed = DateTime.MinValue;
@@ -104,8 +107,9 @@ namespace FlowPane
             pane.Begin();
             sw.ActiveModelDocChangeNotify += OnDocument;
             sw.FileCloseNotify += OnClose;
-            timer.Interval = 250; timer.Tick += OnTick; timer.Start();
-            turn.Interval = 50; turn.Tick += OnTurn;
+            sw.OnIdleNotify += OnIdle;
+            timer.Interval = 250; timer.Tick += delegate { look = true; }; timer.Start();
+            turn.Interval = 50; turn.Tick += delegate { follow = true; };
         }
 
         void OnPane(string message)
@@ -129,9 +133,9 @@ namespace FlowPane
         }
 
         // While the pane follows the SOLIDWORKS view, send its angle whenever it changes.
-        void OnTurn(object sender, EventArgs e)
+        void Turn()
         {
-            if (!awake) return;
+            if (!awake || pending) return;
             try
             {
                 double[] m = Angle(watched); if (m == null) return;
@@ -152,6 +156,12 @@ namespace FlowPane
         }
 
         void Touch() { pending = true; changed = DateTime.Now; }
+        int OnIdle()
+        {
+            if (follow) { follow = false; Turn(); }
+            if (look) { look = false; Look(); }
+            return 0;
+        }
         int OnDocument() { Touch(); return 0; }
         int OnClose(string file, int reason) { Touch(); return 0; }
         int OnRebuild(object feature) { Touch(); return 0; }
@@ -176,13 +186,14 @@ namespace FlowPane
             watched = null;
         }
 
-        void OnTick(object sender, EventArgs e)
+        void Look()
         {
             timer.Stop();
             try
             {
                 bool visible = pane.OnScreen;
                 if (visible != awake) { awake = visible; pane.Send("{\"type\":\"sleep\",\"on\":" + (visible ? "false" : "true") + "}"); }
+                if (!pending && shownKey != null && sw.ActiveDoc == null) Touch(); // the last document closed after its notice, for example past a save question
                 if (!pending || !pane.Ready || (DateTime.Now - changed).TotalMilliseconds < 350) return;
                 ModelDoc2 doc = sw.ActiveDoc as ModelDoc2;
                 if (doc != null && !shownOnce) { shownOnce = true; view.ShowView(); return; }
@@ -243,7 +254,7 @@ namespace FlowPane
         public void Dispose()
         {
             turn.Stop(); turn.Dispose(); timer.Stop(); timer.Dispose(); Unwatch();
-            sw.ActiveModelDocChangeNotify -= OnDocument; sw.FileCloseNotify -= OnClose;
+            sw.ActiveModelDocChangeNotify -= OnDocument; sw.FileCloseNotify -= OnClose; sw.OnIdleNotify -= OnIdle;
             pane.Close(); view.DeleteView(); Marshal.ReleaseComObject(view);
         }
     }
