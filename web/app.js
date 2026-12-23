@@ -18,8 +18,8 @@
   S.v3 = 1; S.run = true;
   const keep = () => { try { localStorage.setItem('flowpane', JSON.stringify(S)); } catch (e) { /* not stored */ } };
 
-  let dev, kernels, view, sim, mesh, geo, job = 0, steps = 2, drag = [], history = [], saved = null, cam, dirty = true, avgN = 0, frames = 0, rate = 0, stage = 0, looping = false, asleep = false, saving = false, beat = 0;
-  const giveWay = () => beat > 0 && performance.now() - beat > 1500; // SOLIDWORKS reports four times a second that it is idle. When that stops, it needs the graphics card.
+  let dev, kernels, view, sim, mesh, geo, job = 0, steps = 2, drag = [], history = [], saved = null, cam, dirty = true, avgN = 0, frames = 0, rate = 0, stage = 0, looping = false, asleep = false, saving = false, beat = 0, gave = false;
+  const giveWay = () => beat > 0 && performance.now() - beat > 1500; // SOLIDWORKS reports four times a second that it still responds. When that stops, it needs the graphics card.
   let pivot = null, probe = null, wall = null, plotData = {}, busyWall = false, film = null, most = 16, arrowStep = 15;
   const want = () => Math.min(S.cells, most) * 1e6;
   const state = window.flowpane = { get sim() { return sim; }, get geo() { return geo; }, get cam() { return cam; }, S, LIMIT, load, view: () => view, reading: () => reading(), get saved() { return saved; }, set saved(v) { saved = v; }, setup: () => setup(), pace,
@@ -179,7 +179,7 @@
       rate = rate * 0.9 + 0.1 * (s.n * steps / ms / 1e3);
       if (stage === 1 && passes() > 1.1) await refine();
     }
-    if (++frames % 8 === 0 || giveWay()) readout(); if (frames % 40 === 0 && go) { if (S.tab === 'results') analyse(); } if (probe && frames % 15 === 0) readProbe();
+    if (++frames % 8 === 0 || giveWay() !== gave) { gave = giveWay(); readout(); } if (frames % 40 === 0 && go) { if (S.tab === 'results') analyse(); } if (probe && frames % 15 === 0) readProbe();
   }
 
   const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
